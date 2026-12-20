@@ -54,6 +54,10 @@
 #include "f_serial.c"
 #include "u_serial.c"
 
+/* CDC-ECM network function (separate object, f_ecm.o) */
+extern int ecm_bind_config(struct usb_configuration *c);
+extern int ncm_bind_config(struct usb_configuration *c);
+
 #define pr_warning(args...) printf(##args)
 
 /*-------------------------------------------------------------------------*/
@@ -161,6 +165,8 @@ static int __init serial_bind_config(struct usb_configuration *c)
 		else
 			status = gser_bind_config(c, i);
 	}
+	if (status == 0)
+		status = ncm_bind_config(c);
 	return status;
 }
 
@@ -283,7 +289,10 @@ int __init usb_serial_init(void)
 	if (use_acm) {
 		serial_config_driver.label = "CDC ACM config";
 		serial_config_driver.bConfigurationValue = 1;//2;
-		device_desc.bDeviceClass = USB_CLASS_COMM;
+		/* composite device: CDC-ACM console + CDC-ECM network */
+		device_desc.bDeviceClass = USB_CLASS_MISC;
+		device_desc.bDeviceSubClass = 0x02;
+		device_desc.bDeviceProtocol = 0x01;
 		device_desc.idProduct =
 				cpu_to_le16(GS_CDC_PRODUCT_ID);
 	} else if (use_obex) {

@@ -176,7 +176,7 @@ static int usb_terminal_init(void)
 
 	printf("[usbterm] initialising USB CDC-ACM gadget...\n");
 
-	if (usb_driver_init(USB_SPEED_FULL) < 0) {
+	if (usb_driver_init(USB_SPEED_HIGH) < 0) {
 		printf("[usbterm] usb_driver_init failed\n");
 		return -1;
 	}
@@ -240,6 +240,7 @@ static int usb_terminal_init(void)
 	printf(" U-Boot USB serial terminal (CDC-ACM / Type-C)\n");
 	printf("   help           - list commands\n");
 	printf("   cboot normal   - boot Android\n");
+	printf("   usb_ether      - CDC-NCM network (tftpboot)\n");
 	printf("==================================================\n\n");
 
 	return 0;

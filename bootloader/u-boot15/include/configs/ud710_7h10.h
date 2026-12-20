@@ -23,7 +23,7 @@
 #define CONFIG_SPL_BAK
 #define CONFIG_MISC_INIT_R                     /* call misc_init_r()	      */
 #define CONFIG_BOARD_LATE_INIT         /* call board_late_init() */
-//#define CONFIG_SUPPORT_RAW_INITRD
+#define CONFIG_SUPPORT_RAW_INITRD
 
 /*the SPL is erased, the romcode will enter the download process.*/
 #define CONFIG_ERASE_SPL_AUTO_DOWNLOAD
@@ -121,7 +121,8 @@
 #define CONFIG_CMD_IMI
 #define CONFIG_CMD_MEMORY
 #define CONFIG_CMD_MII
-//#define CONFIG_CMD_NET
+#define CONFIG_NET
+#define CONFIG_CMD_NET
 #define CONFIG_CMD_PING
 #define CONFIG_CMD_SAVEENV
 #define CONFIG_CMD_RUN
@@ -129,6 +130,8 @@
 #define CONFIG_CMD_ECHO
 #define CONFIG_CMD_SOURCE
 #define CONFIG_CMD_FAT
+/* booti: boot a raw arm64 Linux Image loaded in memory */
+#define CONFIG_CMD_BOOTI
 #define CONFIG_DOS_PARTITION
 
 /* Miscellaneous configurable options */

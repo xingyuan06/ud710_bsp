@@ -166,6 +166,16 @@ static struct usb_cdc_union_desc acm_union_desc = {
 	/* .bSlaveInterface0 =	DYNAMIC */
 };
 
+static struct usb_interface_assoc_descriptor acm_iad = {
+	.bLength =		sizeof(acm_iad),
+	.bDescriptorType =	USB_DT_INTERFACE_ASSOCIATION,
+	/* .bFirstInterface = DYNAMIC */
+	.bInterfaceCount =	2,
+	.bFunctionClass =	USB_CLASS_COMM,
+	.bFunctionSubClass =	USB_CDC_SUBCLASS_ACM,
+	.bFunctionProtocol =	USB_CDC_ACM_PROTO_AT_V25TER,
+};
+
 /* full speed support: */
 
 static struct usb_endpoint_descriptor acm_fs_notify_desc = {
@@ -192,6 +202,7 @@ static struct usb_endpoint_descriptor acm_fs_out_desc = {
 };
 
 static struct usb_descriptor_header *acm_fs_function[] = {
+	(struct usb_descriptor_header *) &acm_iad,
 	(struct usb_descriptor_header *) &acm_control_interface_desc,
 	(struct usb_descriptor_header *) &acm_header_desc,
 	(struct usb_descriptor_header *) &acm_call_mgmt_descriptor,
@@ -229,6 +240,7 @@ static struct usb_endpoint_descriptor acm_hs_out_desc = {
 };
 
 static struct usb_descriptor_header *acm_hs_function[] = {
+	(struct usb_descriptor_header *) &acm_iad,
 	(struct usb_descriptor_header *) &acm_control_interface_desc,
 	(struct usb_descriptor_header *) &acm_header_desc,
 	(struct usb_descriptor_header *) &acm_call_mgmt_descriptor,
@@ -599,6 +611,7 @@ acm_bind(struct usb_configuration *c, struct usb_function *f)
 	acm->ctrl_id = status;
 
 	acm_control_interface_desc.bInterfaceNumber = status;
+	acm_iad.bFirstInterface = status;
 	acm_union_desc .bMasterInterface0 = status;
 
 	status = usb_interface_id(c, f);
