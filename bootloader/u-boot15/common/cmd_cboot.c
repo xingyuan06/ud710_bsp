@@ -325,78 +325,94 @@ boot_mode_enum_type  get_mode_from_gpio_extend(void)
 	}
 }
 
+boot_mode_enum_type cboot_detect_mode(void)
+{
+    volatile int i;
+    boot_mode_enum_type bootmode = CMD_UNDEFINED_MODE;
+
+    boot_pwr_check();
+    for (i = 0;  i < CHECK_BOOTMODE_FUN_NUM; i++) {
+        if (0 == s_boot_func_array[i]) {
+            bootmode = CMD_POWER_DOWN_DEVICE;
+            break;
+        }
+        bootmode = s_boot_func_array[i]();
+        if (CMD_UNDEFINED_MODE == bootmode)
+            continue;
+        debugf("get boot mode in boot func array[%d]\n", i);
+        break;
+    }
+
+    return bootmode;
+}
+
+int cboot_run_mode(boot_mode_enum_type bootmode)
+{
+    CBOOT_MODE_ENTRY boot_mode_array[CMD_MAX_MODE] = {0};
+
+    board_boot_mode_regist(boot_mode_array);
+
+    printf("enter boot mode %d\n", bootmode);
+    if ((bootmode > CMD_POWER_DOWN_DEVICE) && (bootmode < CMD_MAX_MODE) &&
+        (0 != boot_mode_array[bootmode])) {
+        write_log();
+        boot_mode_array[bootmode]();
+        return 0;
+    }
+
+    return -1;
+}
+
 int do_cboot(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
 {
-	volatile int i;
-	boot_mode_enum_type bootmode = CMD_UNDEFINED_MODE;
-	CBOOT_MODE_ENTRY boot_mode_array[CMD_MAX_MODE] ={0};
+    boot_mode_enum_type bootmode = CMD_UNDEFINED_MODE;
 
-	if(argc > 2)
-		return CMD_RET_USAGE;
+    if (argc > 2)
+        return CMD_RET_USAGE;
 #ifdef CONFIG_AUTOLOAD_MODE
-	autoload_mode();
+    autoload_mode();
 #endif
 #if defined CONFIG_AUTOBOOT
-	if (reboot_mode_check() == CMD_AUTODLOADER_REBOOT)
-	{
-		autodloader_mode();
-	}
-	else    {
-	#if defined CONFIG_X86
-		write_sysdump_before_boot_extend();//if autoboot kernel is crash and reboot,the uboot go to sysdump in x86;
-	#endif
-		normal_mode();
-	}
+    if (reboot_mode_check() == CMD_AUTODLOADER_REBOOT)
+    {
+        autodloader_mode();
+    }
+    else    {
+    #if defined CONFIG_X86
+        write_sysdump_before_boot_extend();
+    #endif
+        normal_mode();
+    }
 #endif
 
 #if defined CONFIG_ZEBU || defined CONFIG_FPGA
-	normal_mode();
+    normal_mode();
 #endif
-	boot_pwr_check();
-	if (2 == argc) {
-		/*argument has the highest priority to determine the boot mode*/
-		bootmode = get_mode_from_arg(argv[1]);
-	} else {
-		for (i = 0;  i < CHECK_BOOTMODE_FUN_NUM; i++) {
-			if (0 == s_boot_func_array[i]) {
-				bootmode = CMD_POWER_DOWN_DEVICE;
-				break;
-			}
-			bootmode = s_boot_func_array[i]();
-			if (CMD_UNDEFINED_MODE == bootmode) {
+    boot_pwr_check();
+    if (2 == argc) {
+        /*argument has the highest priority to determine the boot mode*/
+        bootmode = get_mode_from_arg(argv[1]);
+    } else {
+        bootmode = cboot_detect_mode();
+    }
 
-				continue;
-			} else {
-				debugf("get boot mode in boot func array[%d]\n",i);
-				break;
-			}
-		}
-	}
+    if (!cboot_run_mode(bootmode)) {
+        return 0;
+    }
 
-	board_boot_mode_regist(boot_mode_array);
-
-	printf("enter boot mode %d\n", bootmode);
-
-	if ((bootmode > CMD_POWER_DOWN_DEVICE) &&(bootmode < CMD_MAX_MODE)&& (0 != boot_mode_array[bootmode])) {
-		write_log();
-
-		boot_mode_array[bootmode]();
-	} else {
+    /* no registered handler for this mode */
 #ifdef CONFIG_FPGA
-		/*FPGA has no power button ,if hasn't detect any mode ,use normal mode*/
-		debugf("FPGA use normal mode instead of power down.\n");
-		normal_mode();
+    debugf("FPGA use normal mode instead of power down.\n");
+    normal_mode();
 #else
-		debugf("power down device\n");
-		write_log();
-		power_down_devices(0);
+    debugf("power down device\n");
+    write_log();
+    power_down_devices(0);
 #endif
-		while(1);
-	}
+    while(1);
 
-	  return 0;
+    return 0;
 }
-
 
 U_BOOT_CMD(
 		  cboot, CONFIG_SYS_MAXARGS, 1, do_cboot,

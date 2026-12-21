@@ -11,6 +11,10 @@ extern void lcd_printf(const char *fmt, ...);
 void lcd_enable(void);
 extern void fastboot_lcd_printf(void);
 
+/* set by usbterm once it has taken the USB controller */
+int usbterm_usb_inited;
+extern void reboot_devices(unsigned reboot_mode);
+
 void __attribute__((weak)) fastboot_lcd_printf(void)
 {
 	lcd_printf("   fastboot mode");
@@ -176,6 +180,14 @@ void panic_reboot_mode(void)
 void fastboot_mode(void)
 {
 	debugf("enter\n");
+
+	if (usbterm_usb_inited) {
+		printf("[fastboot] USB is owned by usbterm, reboot to fastboot\n");
+		usbterm_usb_inited = 0;
+		reboot_devices(CMD_FASTBOOT_MODE);
+		while (1)
+			;
+	}
 #ifdef CONFIG_SPLASH_SCREEN
 extern int drv_lcd_init (void);
 	debug("[LCD] Drawing the logo...\n");

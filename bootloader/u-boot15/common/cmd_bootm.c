@@ -727,6 +727,10 @@ static int booti_start(cmd_tbl_t *cmdtp, int flag, int argc,
 	return 0;
 }
 
+#ifdef CONFIG_SECBOOT
+extern int sprd_booti_boot(ulong kernel_addr, ulong initrd_start,
+			   ulong initrd_end, ulong fdt_addr, const char *mode);
+#endif
 int do_booti(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 {
 	int ret;
@@ -736,6 +740,12 @@ int do_booti(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 
 	if (booti_start(cmdtp, flag, argc, argv, &images))
 		return 1;
+#ifdef CONFIG_SECBOOT
+	/* SPRD: run the cboot secure-boot/TOS preparation and jump */
+	return sprd_booti_boot((ulong)images.ep, images.rd_start,
+			       images.rd_end, (ulong)images.ft_addr,
+			       (argc > 3) ? argv[3] : NULL);
+#endif
 
 	/*
 	 * We are doing the BOOTM_STATE_LOADOS state ourselves, so must
@@ -759,6 +769,8 @@ static char booti_help_text[] =
 	"\tThe argument 'initrd' is optional and specifies the address\n"
 	"\tof the initrd in memory. The optional argument ':size' allows\n"
 	"\tspecifying the size of RAW initrd.\n"
+	"\tAn optional fourth argument normal or recovery selects the\n"
+	"\tboot mode (default: detected from the initrd).\n"
 #if defined(CONFIG_OF_LIBFDT)
 	"\tSince booting a Linux kernelrequires a flat device-tree\n"
 	"\ta third argument is required which is the address of the\n"

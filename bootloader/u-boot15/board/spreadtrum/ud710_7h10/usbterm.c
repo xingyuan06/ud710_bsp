@@ -26,6 +26,7 @@ extern int gs_read(const unsigned char *buf, int *count);
 extern int gs_write(const unsigned char *buf, int count);
 extern int usb_is_configured(void);
 extern int usb_is_port_open(void);
+extern int usbterm_usb_inited;
 
 extern char lcd_is_enabled;
 extern int drv_lcd_init(void);
@@ -180,6 +181,7 @@ static int usb_terminal_init(void)
 		printf("[usbterm] usb_driver_init failed\n");
 		return -1;
 	}
+	usbterm_usb_inited = 1;
 	usbterm_pump();
 
 	if (usb_serial_init() < 0) {

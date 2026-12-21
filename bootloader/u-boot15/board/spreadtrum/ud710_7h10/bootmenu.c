@@ -1,20 +1,15 @@
 /*
  * bootmenu.c - on-screen boot menu for ud710_7h10 (Tianyi No.1 2021)
  *
- * The menu is drawn with the u-boot LCD console, so it always matches the
- * console geometry (rows/cols) and can never leave the visible area:
- *
- *        U-Boot Boot Menu
- *        -----------------
- *           normal
- *           recovery
- *           fastboot
- *        >  usbterm
- *        Auto boot in 5 s   VOL+/- move   POWER ok
+ * The boot mode is first determined with the same detection chain that the
+ * stock `cboot` command uses (s_boot_func_array: reset registers, miscdata
+ * BCB, misc file, watchdog/alarm, pctool, charger, keypad, gpio).  The
+ * resulting mode becomes the default entry of this menu.  All registered
+ * cboot boot modes are listed, plus usbterm.
  *
  * VOL_UP / VOL_DOWN move the cursor, the power key confirms.  Any key press
- * restarts the timeout, so the menu waits another MENU_TIMEOUT_MS.  If nothing
- * is pressed the highlighted entry is booted (default: usbterm).
+ * cancels the automatic boot; otherwise the highlighted entry is started
+ * after MENU_TIMEOUT_MS.
  *
  * SPDX-License-Identifier: GPL-2.0+
  */
@@ -25,6 +20,7 @@
 #include <lcd.h>
 #include <linux/input.h>
 #include <asm/arch/sprd_eic.h>
+#include <loader_common.h>
 
 extern int drv_lcd_init(void);
 extern void lcd_enable(void);
@@ -34,16 +30,39 @@ extern int sprd_eic_get(unsigned offset);
 extern int sprd_eic_request(unsigned offset);
 
 #define MENU_TIMEOUT_MS    5000
-#define MENU_ITEM_CNT      4
-#define MENU_DEFAULT_ITEM  3    /* usbterm */
 
-static const char *const menu_name[MENU_ITEM_CNT] = {
-    "normal", "recovery", "fastboot", "usbterm",
+/* pseudo mode used only by this menu */
+#define MENU_MODE_USBTERM  ((boot_mode_enum_type)-1)
+
+struct menu_item {
+    const char *name;
+    boot_mode_enum_type mode;
 };
 
-static const char *const menu_cmd[MENU_ITEM_CNT] = {
-    "cboot normal", "cboot recovery", "cboot fastboot", "usbterm",
+static const struct menu_item menu_items[] = {
+    { "normal",       CMD_NORMAL_MODE },
+    { "recovery",     CMD_RECOVERY_MODE },
+    { "fastboot",     CMD_FASTBOOT_MODE },
+    { "usbterm",      MENU_MODE_USBTERM },
+    { "charge",       CMD_CHARGE_MODE },
+    { "alarm",        CMD_ALARM_MODE },
+    { "engtest",      CMD_ENGTEST_MODE },
+    { "calibration",  CMD_CALIBRATION_MODE },
+    { "autotest",     CMD_AUTOTEST_MODE },
+    { "factorytest",  CMD_FACTORYTEST_MODE },
+    { "watchdog",     CMD_WATCHDOG_REBOOT },
+    { "ap_watchdog",  CMD_AP_WATCHDOG_REBOOT },
+    { "special",      CMD_SPECIAL_MODE },
+    { "unknowreboot", CMD_UNKNOW_REBOOT_MODE },
+    { "panic",        CMD_PANIC_REBOOT },
+    { "autoloader",   CMD_AUTODLOADER_REBOOT },
+    { "sprdisk",      CMD_SPRDISK_MODE },
+    { "iq",           CMD_IQ_REBOOT_MODE },
+    { "apkmmi",       CMD_APKMMI_MODE },
+    { "upt",          CMD_UPT_MODE },
 };
+
+#define MENU_ITEM_CNT  ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 
 static int m_cols, m_rows, m_width, m_row0;
 
@@ -61,9 +80,10 @@ static void menu_geometry(void)
     if (m_width > 44)
         m_width = 44;
 
-    m_row0 = (m_rows - (MENU_ITEM_CNT + 6)) / 2;
-    if (m_row0 < 1)
-        m_row0 = 1;
+    /* draw the menu starting at screen row 10 */
+    m_row0 = 10;
+    if (m_row0 + MENU_ITEM_CNT + 4 > m_rows)
+        m_row0 = (m_rows > MENU_ITEM_CNT + 5) ? (m_rows - MENU_ITEM_CNT - 5) : 1;
 }
 
 static void draw_row(int row, const char *text)
@@ -109,12 +129,29 @@ static void menu_draw(int sel, int remain, int auto_boot)
     draw_row(row++, "-----------------");
 
     for (i = 0; i < MENU_ITEM_CNT; i++) {
-        sprintf(buf, "%s %s", (i == sel) ? ">" : " ", menu_name[i]);
+        sprintf(buf, "%s %s", (i == sel) ? ">" : " ", menu_items[i].name);
         draw_row(row++, buf);
     }
 
     draw_row(row++, "");
     draw_footer(remain, auto_boot);
+}
+
+static int mode_to_menu_index(boot_mode_enum_type mode)
+{
+    int i;
+
+    /* CMD_EXT_RSTN_REBOOT_MODE is an alias for normal_mode */
+    if (mode == CMD_EXT_RSTN_REBOOT_MODE)
+        mode = CMD_NORMAL_MODE;
+
+    for (i = 0; i < MENU_ITEM_CNT; i++) {
+        if (menu_items[i].mode == mode)
+            return i;
+    }
+
+    /* undefined / power down: default to normal */
+    return 0;
 }
 
 /* ---------------- keys ---------------- */
@@ -142,9 +179,8 @@ static int pwr_state(void)
     return v;
 }
 
-static int do_menu(int timeout_ms)
+static int do_menu(int sel, int timeout_ms)
 {
-    int sel = MENU_DEFAULT_ITEM;
     int last_raw = KEY_NONE, held = KEY_NONE;
     int pwr_base, pwr_cnt = 0;
     ulong start;
@@ -211,10 +247,15 @@ static int do_bootmenu(cmd_tbl_t *cmdtp, int flag, int argc,
                        char *const argv[])
 {
     int timeout = MENU_TIMEOUT_MS;
+    boot_mode_enum_type bootmode;
     int sel;
 
     if (argc > 1)
         timeout = simple_strtoul(argv[1], NULL, 10) * 1000;
+
+    /* run the cboot boot-mode detection chain */
+    bootmode = cboot_detect_mode();
+    printf("[bootmenu] cboot mode %d\n", bootmode);
 
     if (!lcd_is_enabled) {
         drv_lcd_init();
@@ -228,18 +269,30 @@ static int do_bootmenu(cmd_tbl_t *cmdtp, int flag, int argc,
     lcd_enable();
     set_backlight(BACKLIGHT_ON);
 
+    /* vibrate 1 second before showing the boot menu */
+    vibrator_hw_init();
+    set_vibrator(1);
+    mdelay(500);
+    set_vibrator(0);
+
     menu_geometry();
-    printf("[bootmenu] panel %dx%d cols=%d rows=%d row0=%d\n",
-           panel_info.vl_col, panel_info.vl_row, m_cols, m_rows, m_row0);
+    printf("[bootmenu] panel %dx%d cols=%d rows=%d row0=%d default=%d\n",
+           panel_info.vl_col, panel_info.vl_row, m_cols, m_rows, m_row0,
+           mode_to_menu_index(bootmode));
 
-    sel = do_menu(timeout);
+    sel = do_menu(mode_to_menu_index(bootmode), timeout);
 
-    printf("[bootmenu] booting '%s' (%s)\n",
-           menu_name[sel], menu_cmd[sel]);
+    printf("[bootmenu] booting '%s' (mode %d)\n",
+           menu_items[sel].name, menu_items[sel].mode);
 
-    if (run_command(menu_cmd[sel], 0) != 0) {
+    if (menu_items[sel].mode == MENU_MODE_USBTERM) {
+        run_command("usbterm", 0);
+        return 0;
+    }
+
+    if (cboot_run_mode(menu_items[sel].mode)) {
         printf("[bootmenu] '%s' failed, fallback to usbterm\n",
-               menu_cmd[sel]);
+               menu_items[sel].name);
         run_command("usbterm", 0);
     }
 
@@ -250,8 +303,9 @@ U_BOOT_CMD(
     bootmenu, 2, 1, do_bootmenu,
     "show the LCD boot menu",
     " [timeout_sec]\n"
-    "    - normal / recovery / fastboot / usbterm, VOL+/- selects,\n"
-    "      POWER confirms, default entry usbterm\n"
+    "    - default entry is the mode detected by cboot,\n"
+    "      all cboot modes + usbterm are listed, VOL+/- selects,\n"
+    "      POWER confirms\n"
 );
 
 /* ---------------- key diagnostic ---------------- */

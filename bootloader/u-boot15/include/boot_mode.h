@@ -149,4 +149,7 @@ boot_mode_enum_type get_mode_from_gpio_extend(void);
 boot_mode_enum_type get_mode_from_miscdata_boot_flag(void);
 
 void vlx_nand_boot(char * kernel_pname, int backlight_set, int lcd_enable);
+boot_mode_enum_type cboot_detect_mode(void);
+int cboot_run_mode(boot_mode_enum_type bootmode);
+void boot_img_mem_set(char *partition, void *addr, uint64_t size);
 #endif

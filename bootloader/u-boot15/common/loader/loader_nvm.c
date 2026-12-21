@@ -114,6 +114,41 @@ typedef struct _BOOT_IMG_OFFSET {
 	uint64_t recovery_dtbo_offset;	/* recovery dtbo/acpio */
 }BOOT_IMG_OFFSET;
 static BOOT_IMG_OFFSET boot_img_offset;
+
+/* RAM-backed boot image source (fastboot boot) */
+static uchar *boot_img_mem_base;
+static uint64_t boot_img_mem_size;
+static char boot_img_mem_part[16];
+
+void boot_img_mem_set(char *partition, void *addr, uint64_t size)
+{
+    if (partition && addr && size) {
+        snprintf(boot_img_mem_part, sizeof(boot_img_mem_part), "%s", partition);
+        boot_img_mem_base = (uchar *)addr;
+        boot_img_mem_size = size;
+        printf("boot: using RAM image for partition %s (0x%llx bytes at %p)\n",
+               partition, (unsigned long long)size, addr);
+    } else {
+        boot_img_mem_base = NULL;
+        boot_img_mem_size = 0;
+        boot_img_mem_part[0] = '\0';
+    }
+}
+
+static int boot_img_raw_read(char *partition, uint64_t size, uint64_t offset, char *buf)
+{
+    if (boot_img_mem_base && partition && !strcmp(partition, boot_img_mem_part)) {
+        if (offset > boot_img_mem_size || size > boot_img_mem_size - offset) {
+            errorf("boot image RAM read out of range: off 0x%llx size 0x%llx (image 0x%llx)\n",
+                   (unsigned long long)offset, (unsigned long long)size,
+                   (unsigned long long)boot_img_mem_size);
+            return -1;
+        }
+        memcpy(buf, boot_img_mem_base + offset, size);
+        return 0;
+    }
+    return common_raw_read(partition, size, offset, buf);
+}
 unsigned int g_DeviceStatus = VBOOT_STATUS_LOCK;
 
 
@@ -742,7 +777,7 @@ uint64_t _get_kernel_ramdisk_dt_offset( boot_img_hdr * hdr, uchar *partition)
 	uint32_t secure_boot_offset = 0;
 
 #ifdef CONFIG_SECURE_BOOT
-	if (0 != common_raw_read(partition, (uint64_t)512, (uint64_t)0,  (u8 *) hdr)) {
+	if (0 != boot_img_raw_read(partition, (uint64_t)512, (uint64_t)0,  (u8 *) hdr)) {
 		errorf("%s read error!\n", partition);
 		return 0;
 	}
@@ -753,7 +788,7 @@ uint64_t _get_kernel_ramdisk_dt_offset( boot_img_hdr * hdr, uchar *partition)
 	offset = 512;/**header of image size is 512B**/
 #endif
 	boot_img_offset.hdr_offset = offset;
-	if (0 != common_raw_read(partition, KERNL_PAGE_SIZE, (uint64_t)offset, (char *)hdr)) {
+	if (0 != boot_img_raw_read(partition, KERNL_PAGE_SIZE, (uint64_t)offset, (char *)hdr)) {
 		errorf("read %s header error!\n", partition);
 		return 0;
 	}
@@ -811,7 +846,7 @@ void load_and_merge_dtbo(uchar *partition, uchar *dt_start_addr)
 	uint64_t hdr_offset = boot_img_offset.hdr_offset + sizeof(boot_img_hdr);
 
 	debugf("load dtbo from %s\n", partition);
-	if (0 != common_raw_read(partition, sizeof(struct boot_img_hdr_v1), hdr_offset, (char *)&hdr)) {
+	if (0 != boot_img_raw_read(partition, sizeof(struct boot_img_hdr_v1), hdr_offset, (char *)&hdr)) {
 		errorf("read %s header error!\n", partition);
 		return 0;
 	}
@@ -821,7 +856,7 @@ void load_and_merge_dtbo(uchar *partition, uchar *dt_start_addr)
 	debug("header_size: 0x%x\n", hdr.header_size);
 
 	/* read dtbo table header */
-	if (0 != common_raw_read(partition, (uint64_t)sizeof(struct dt_table_header), hdr.recovery_dtbo_offset, &table_header)) {
+	if (0 != boot_img_raw_read(partition, (uint64_t)sizeof(struct dt_table_header), hdr.recovery_dtbo_offset, &table_header)) {
 		errorf("read dtbo fail\n");
 		goto error;
 	}
@@ -843,7 +878,7 @@ void load_and_merge_dtbo(uchar *partition, uchar *dt_start_addr)
 	}
 
 	/* load dtbo image */
-	if (0 != common_raw_read(partition, (uint64_t)be32_to_cpu(table_header.total_size), hdr.recovery_dtbo_offset, dtbo_start_addr)) {
+	if (0 != boot_img_raw_read(partition, (uint64_t)be32_to_cpu(table_header.total_size), hdr.recovery_dtbo_offset, dtbo_start_addr)) {
 		errorf("read dtbo fail\n");
 		goto error;
 	}
@@ -996,7 +1031,7 @@ int load_fixup_dt_img(uchar *partition, uchar **dt_start_addr) {
 	if (!hdr_v2 || !((BOOT_HEADER_VERSION_TWO == hdr->header_version)
 			&& (hdr_v2->dtb_addr && hdr_v2->dtb_size))) {
 		size = sizeof(struct dt_table);
-		if (0 != common_raw_read(partition, size, (uint64_t)(boot_img_offset.dt_offset), &table)) {
+		if (0 != boot_img_raw_read(partition, size, (uint64_t)(boot_img_offset.dt_offset), &table)) {
 			errorf("read dt image table header fail\n");
 			goto error;
 		}
@@ -1014,7 +1049,7 @@ int load_fixup_dt_img(uchar *partition, uchar **dt_start_addr) {
 			errorf("malloc size %d for dt header fail\n", size);
 			goto error;
 		}
-		if (0 != common_raw_read(partition, size,  (uint64_t)(boot_img_offset.dt_offset), header)) {
+		if (0 != boot_img_raw_read(partition, size,  (uint64_t)(boot_img_offset.dt_offset), header)) {
 			errorf("read dt image table and entries header fail\n");
 			goto error;
 		}
@@ -1038,7 +1073,7 @@ int load_fixup_dt_img(uchar *partition, uchar **dt_start_addr) {
 	/* malloc reserve FDT_ADD_SIZE for fdt fixup */
 	fdt_blob = malloc(size + FDT_ADD_SIZE);
 	debugf("malloc size for fdt: 0x%lx\n", size + FDT_ADD_SIZE);
-	if (0 != common_raw_read(partition, (uint64_t)size, (uint64_t)fdt_offset, (char *)fdt_blob)) {
+	if (0 != boot_img_raw_read(partition, (uint64_t)size, (uint64_t)fdt_offset, (char *)fdt_blob)) {
 		errorf("dt entry size read error!\n");
 		goto error;
 	}
@@ -1111,7 +1146,7 @@ int _boot_load_kernel_ramdisk_image(char *bootmode, boot_img_hdr * hdr, uchar **
 	}
 
 	/* read kernel image */
-	if (0 != common_raw_read(partition, size, (uint64_t)(boot_img_offset.kernel_offset) , (char *)KERNEL_ADR)) {
+	if (0 != boot_img_raw_read(partition, size, (uint64_t)(boot_img_offset.kernel_offset) , (char *)KERNEL_ADR)) {
 		errorf("%s kernel read error!\n", partition);
 		return 0;
 	}
@@ -1189,7 +1224,7 @@ int _boot_load_kernel_ramdisk_image(char *bootmode, boot_img_hdr * hdr, uchar **
 			return 0;
 		}
 		/*read ramdisk image */
-		if (0 != common_raw_read(partition, size, (uint64_t)(boot_img_offset.ramdisk_offset), ramdisk_addr)) {
+		if (0 != boot_img_raw_read(partition, size, (uint64_t)(boot_img_offset.ramdisk_offset), ramdisk_addr)) {
 			errorf("%s ramdisk read error!\n", partition);
 			return 0;
 		}
@@ -1759,4 +1794,150 @@ extern unsigned int g_charger_mode;
 #endif
 
 	vlx_entry(dt_adr);
+}
+
+/* ---------------- booti: boot magiskboot-unpacked images from memory ---------------- */
+
+#define BOOTI_IMG_ADDR 0xb0000000UL
+
+static int booti_buf_has_recovery(const uchar *p, ulong len)
+{
+    const char *key = "init.recovery";
+    ulong klen = strlen(key);
+    ulong i;
+
+    for (i = 0; i + klen <= len; i++) {
+        if (p[i] == key[0] && memcmp(p + i, key, klen) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int booti_initrd_is_recovery(ulong start, ulong end)
+{
+    uchar *p = (uchar *)start;
+    ulong len = end - start;
+
+    if (!p || len < 6)
+        return 0;
+
+    if (p[0] == 0x1f && p[1] == 0x8b) {
+        /* gzip-compressed ramdisk: decompress into the fastboot buffer and scan */
+        unsigned char *tmp = (unsigned char *)BOOTI_IMG_ADDR;
+        unsigned long tmplen = (unsigned long)len;
+
+        if (gunzip(tmp, 0x28000000, p, &tmplen) == 0)
+            return booti_buf_has_recovery(tmp, (ulong)tmplen);
+
+        printf("booti: gunzip initrd failed, assume normal mode\n");
+        return 0;
+    }
+
+    return booti_buf_has_recovery(p, len);
+}
+
+
+int sprd_booti_boot(ulong kernel_addr, ulong initrd_start, ulong initrd_end,
+                    ulong fdt_addr, const char *mode)
+{
+    /* Build an Android boot v2 image in the fastboot buffer from the unpacked
+       kernel/ramdisk/dtb and then enter the normal cboot flow, so booti uses
+       exactly the same preparation and handoff as cboot normal/recovery. */
+    uchar *img = (uchar *)BOOTI_IMG_ADDR;
+    boot_img_hdr *hdr;
+    struct boot_img_hdr_v1 *hdr_v1;
+    struct boot_img_hdr_v2 *hdr_v2;
+    const char *partition;
+    const char *bootmode;
+    ulong kernel_size, ramdisk_size, dtb_size, page;
+    ulong kpad, rpad, dt_off, total;
+    int is_recovery = 0;
+
+    if (!kernel_addr || !fdt_addr || !initrd_start || initrd_end <= initrd_start) {
+        errorf("booti: invalid kernel/initrd/fdt arguments\n");
+        return -1;
+    }
+
+    if (fdt_check_header((void *)fdt_addr) != 0) {
+        errorf("booti: image is not a valid fdt\n");
+        return -1;
+    }
+
+    if (*(volatile u32 *)(kernel_addr + 56) != 0x644d5241) {
+        errorf("booti: bad arm64 Image magic\n");
+        return -1;
+    }
+
+    if (mode && !strcmp(mode, "recovery"))
+        is_recovery = 1;
+    else if (mode && !strcmp(mode, "normal"))
+        is_recovery = 0;
+    else
+        is_recovery = booti_initrd_is_recovery(initrd_start, initrd_end);
+
+    partition = is_recovery ? "recovery" : "boot";
+    bootmode = is_recovery ? "recovery" : "normal";
+
+    kernel_size = *(volatile u64 *)(kernel_addr + 16); /* arm64 Image image_size */
+    ramdisk_size = initrd_end - initrd_start;
+    dtb_size = fdt_totalsize((void *)fdt_addr);
+    page = KERNL_PAGE_SIZE;
+
+    kpad = PAD_SIZE(kernel_size, page);
+    rpad = PAD_SIZE(ramdisk_size, page);
+    dt_off = page + kpad + rpad;
+    total = dt_off + PAD_SIZE(dtb_size, page);
+
+    printf("booti: kernel 0x%lx(+0x%lx) initrd 0x%lx-0x%lx fdt 0x%lx mode=%s\n",
+           kernel_addr, kernel_size, initrd_start, initrd_end, fdt_addr, bootmode);
+    printf("booti: boot image @0x%lx total=0x%lx kernel@0x%lx ramdisk@0x%lx dtb@0x%lx\n",
+           (ulong)img, total, page, page + kpad, dt_off);
+
+    if (total > 0x28000000UL) {
+        errorf("booti: image too large for fastboot buffer\n");
+        return -1;
+    }
+
+    /* reuse the header (os_version, cmdline, id) of the flashed partition */
+    memset(img, 0, page);
+    if (common_raw_read((char *)partition, page, 0, (char *)img)) {
+        errorf("booti: read %s header failed\n", partition);
+        return -1;
+    }
+    hdr = (boot_img_hdr *)img;
+    if (memcmp(hdr->magic, BOOT_MAGIC, BOOT_MAGIC_SIZE)) {
+        errorf("booti: bad %s boot image header\n", partition);
+        return -1;
+    }
+    hdr_v1 = get_boot_img_hdr_v1(hdr);
+    hdr_v2 = get_boot_img_hdr_v2(hdr);
+    if (!hdr->os_version) {
+        errorf("booti: %s image os_version is zero\n", partition);
+        return -1;
+    }
+
+    hdr->kernel_size = (u32)kernel_size;
+    hdr->ramdisk_size = (u32)ramdisk_size;
+    hdr->second_size = 0;
+    hdr->page_size = page;
+    hdr->header_version = BOOT_HEADER_VERSION_TWO;
+    hdr_v1->recovery_dtbo_size = 0;
+    hdr_v1->recovery_dtbo_offset = 0;
+    hdr_v1->header_size = 1660;
+    hdr_v2->dtb_size = (u32)dtb_size;
+    hdr_v2->dtb_addr = dt_off;
+
+    memcpy(img + page, (void *)kernel_addr, kernel_size);
+    memcpy(img + page + kpad, (void *)initrd_start, ramdisk_size);
+    memcpy(img + dt_off, (void *)fdt_addr, dtb_size);
+
+    printf("booti: entering %s mode through cboot flow\n", bootmode);
+    boot_img_mem_set((char *)partition, img, total);
+    if (is_recovery)
+        recovery_mode();
+    else
+        normal_mode();
+    boot_img_mem_set(NULL, NULL, 0);
+
+    return 0;
 }

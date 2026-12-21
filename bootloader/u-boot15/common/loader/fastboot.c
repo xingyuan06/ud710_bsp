@@ -1097,38 +1097,41 @@ static void fastboot_socid_init(void)
 }
 #endif //CONFIG_SECBOOT
 
-extern unsigned char raw_header[8192];
 void fb_cmd_boot(const char *arg, void *data, uint64_t sz)
 {
-	boot_img_hdr *hdr = (boot_img_hdr *)raw_header;
-	unsigned kernel_actual;
-	unsigned ramdisk_actual;
+    boot_img_hdr *hdr = (boot_img_hdr *)data;
+    struct boot_img_hdr_v1 *hdr_v1 = (struct boot_img_hdr_v1 *)(hdr + 1);
+    char *partition;
+    int is_recovery = 0;
 
-	if (memcmp(hdr->magic, BOOT_MAGIC, BOOT_MAGIC_SIZE)) {
-		debugf("boot image headr: %s\n", hdr->magic);
-		fastboot_fail("bad boot image header");
-		return;
-	}
-	kernel_actual = ROUND_TO_PAGE(hdr->kernel_size, (KERNL_PAGE_SIZE - 1));
-	if (kernel_actual <= 0) {
-		fastboot_fail("kernel image should not be zero");
-		return;
-	}
-	ramdisk_actual = ROUND_TO_PAGE(hdr->ramdisk_size, (KERNL_PAGE_SIZE - 1));
-	if (0 == ramdisk_actual) {
-		fastboot_fail("ramdisk size error");
-		return;
-	}
+    if (!data || sz < KERNL_PAGE_SIZE ||
+        memcmp(hdr->magic, BOOT_MAGIC, BOOT_MAGIC_SIZE)) {
+        debugf("fastboot boot: bad boot image header\n");
+        fastboot_fail("bad boot image header");
+        return;
+    }
 
-	memcpy((void *)hdr->kernel_addr, (void *)data + KERNL_PAGE_SIZE, kernel_actual);
-	memcpy((void *)hdr->ramdisk_addr, (void *)data + KERNL_PAGE_SIZE + kernel_actual, ramdisk_actual);
+    /* recovery image has a recovery dtbo, boot image does not */
+    if (hdr->header_version >= BOOT_HEADER_VERSION_ONE && hdr_v1->recovery_dtbo_size)
+        is_recovery = 1;
 
-	debugf("kernel @0x%08x (0x%08x bytes)\n", hdr->kernel_addr, kernel_actual);
-	debugf("ramdisk @0x%08x (0x%08x bytes)\n", hdr->ramdisk_addr, ramdisk_actual);
+    partition = is_recovery ? "recovery" : "boot";
+    printf("fastboot boot: %s image, header_version=%u, recovery_dtbo_size=%u, size=0x%llx\n",
+           partition, hdr->header_version, hdr_v1->recovery_dtbo_size,
+           (unsigned long long)sz);
 
-	fastboot_okay("");
-	usb_driver_exit();
-	boot_linux(hdr->kernel_addr, hdr->tags_addr);
+    fastboot_okay("");
+    usb_driver_exit();
+
+    /* serve the boot/recovery image reads from the downloaded RAM buffer */
+    boot_img_mem_set(partition, data, sz);
+    if (is_recovery)
+        recovery_mode();
+    else
+        normal_mode();
+
+    /* did not jump: drop the RAM image source */
+    boot_img_mem_set(NULL, NULL, 0);
 }
 
 void fb_cmd_continue(const char *arg, void *data, uint64_t sz)
@@ -1390,7 +1393,7 @@ int do_fastboot(void)
 	fastboot_publish("is-userspace", "no");
 	fastboot_register("flash:", fb_cmd_flash);
 	fastboot_register("erase:", fb_cmd_erase);
-	fastboot_register("boot", fb_cmd_continue);
+	fastboot_register("boot", fb_cmd_boot);
 	fastboot_register("reboot", fb_cmd_reboot);
 	fastboot_register("powerdown", fb_cmd_powerdown);
 	fastboot_register("continue", fb_cmd_continue);
