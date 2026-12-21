@@ -15,6 +15,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/init.h>
 #include <linux/gfp.h>
 #include <linux/device.h>
 #include <linux/ctype.h>
@@ -90,6 +91,17 @@ struct sipa_usb_init_data {
 	u32 term_type;
 	s32 netid;
 };
+
+/* Enabled by "sipa_usb_normal" on the kernel command line: use the normal
+ * u_ether netdev ops instead of the SIPA/IPA offload path.  mini_linux runs
+ * without the CP/TOS data path, so the IPA path cannot work there. */
+static int sipa_usb_normal_ops;
+static int __init sipa_usb_normal_setup(char *str)
+{
+	sipa_usb_normal_ops = 1;
+	return 1;
+}
+__setup("sipa_usb_normal", sipa_usb_normal_setup);
 #endif
 
 struct eth_dev {
@@ -1945,7 +1957,7 @@ struct net_device *gether_setup_name_default(const char *netname)
 	pr_warn("using random %s ethernet address\n", "host");
 
 #ifdef CONFIG_SPRD_SIPA
-	net->netdev_ops = &sipa_usb_ops;
+	net->netdev_ops = sipa_usb_normal_ops ? &eth_netdev_ops : &sipa_usb_ops;
 #else
 	net->netdev_ops = &eth_netdev_ops;
 #endif
@@ -2221,8 +2233,15 @@ struct net_device *gether_connect(struct gether *link)
 		}
 	}
 #ifdef CONFIG_USB_PAM
+#ifdef CONFIG_SPRD_SIPA
+	if (!sipa_usb_normal_ops) {
+		link->in_ep->uether = true;
+		link->out_ep->uether = true;
+	}
+#else
 	link->in_ep->uether = true;
 	link->out_ep->uether = true;
+#endif
 #endif
 	link->in_ep->driver_data = dev;
 	result = usb_ep_enable(link->in_ep);
