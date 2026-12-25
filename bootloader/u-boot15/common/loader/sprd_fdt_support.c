@@ -1457,6 +1457,7 @@ int fdt_fixup_board_kernel_cmdline(void *fdt)
 	char buf[BOOT_ARGS_SIZE+1];
 	boot_img_hdr *hdr = (boot_img_hdr *)raw_header;
 	char *v, *k, *tmp_v, *tmp_k, *cmdline, *v_copy, *path_copy, *s;
+	int force_append;
 
 	memset(buf, 0, sizeof(buf));
 	memcpy(buf, hdr->cmdline, BOOT_ARGS_SIZE);
@@ -1512,6 +1513,11 @@ int fdt_fixup_board_kernel_cmdline(void *fdt)
 		if (!k)
 			break;
 
+		/* console= and loglevel= from the boot image header cmdline must be
+		 * appended even if the dtb bootargs already has them, so the values
+		 * from the boot image (e.g. console=tty0, loglevel=7) take effect. */
+		force_append = (strcmp(k, "console") == 0 || strcmp(k, "loglevel") == 0);
+
 		path_copy = strdup(path);
 		if (path_copy == NULL) {
 			errorf("pathcopy string copy failed!\n");
@@ -1532,6 +1538,9 @@ int fdt_fixup_board_kernel_cmdline(void *fdt)
 
 			append_flag = 1;
 		}
+
+		if (force_append)
+			append_flag = 1;
 
 		if (append_flag) {
 			ret = fdt_chosen_bootargs_append(fdt, v_copy, 1);
